@@ -338,6 +338,9 @@
     </div>
   </div>
 
+  <!-- Hidden media element bound to Cast CAF PlayerManager so Nest Hub stays in PLAYING state -->
+  <audio id="cast-keepalive-player" style="display:none"></audio>
+
   <script>
     (() => {
       "use strict";
@@ -1291,73 +1294,67 @@
       }
 
       // Keep-alive for Nest Hub & Chromium kiosks:
-      // 1) In-memory silent 16-bit PCM WAV loop (unmuted, mathematically zero audio)
-      // 2) MediaSession "playing" state so Cast OS holds off the 10-min Ambient Clock
-      // 3) Screen Wake Lock API (for FydeOS / Chrome full-screen)
-      // 4) Periodic CAF application state heartbeat
-      let keepAliveAudio = null;
+      // On Nest Hub, Cast OS returns to Ambient Clock after ~10 min unless CAF's official
+      // PlayerManager is actively in PLAYING state. Binding a hidden <audio> element via
+      // options.mediaElement and looping silence.wav via PlayerManager keeps Cast OS active
+      // with zero UI overlay and zero audible sound.
+      let cafPlayerManager = null;
+      let cafReady = false;
+      let cafLoadInFlight = false;
       let wakeLockSentinel = null;
 
-      function createSilentWavBlobUrl(durationSec = 4, sampleRate = 8000) {
-        const numSamples = durationSec * sampleRate;
-        const dataSize = numSamples * 2; // 16-bit signed mono PCM (all zeros = true silence)
-        const buffer = new ArrayBuffer(44 + dataSize);
-        const view = new DataView(buffer);
-        const writeStr = (offset, str) => {
-          for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
-        };
-        writeStr(0, "RIFF");
-        view.setUint32(4, 36 + dataSize, true);
-        writeStr(8, "WAVE");
-        writeStr(12, "fmt ");
-        view.setUint32(16, 16, true);           // PCM chunk size
-        view.setUint16(20, 1, true);            // AudioFormat = PCM
-        view.setUint16(22, 1, true);            // NumChannels = 1
-        view.setUint32(24, sampleRate, true);   // SampleRate
-        view.setUint32(28, sampleRate * 2, true); // ByteRate
-        view.setUint16(32, 2, true);            // BlockAlign
-        view.setUint16(34, 16, true);           // BitsPerSample
-        writeStr(36, "data");
-        view.setUint32(40, dataSize, true);
-        // Remaining bytes are zero-initialized (pure silence)
-        return URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
-      }
-
-      function updateMediaSessionMetadata() {
+      function startCafSilentLoop() {
+        if (!cafPlayerManager || !cafReady || cafLoadInFlight) return;
         try {
-          if (!("mediaSession" in navigator)) return;
+          const playerState = cafPlayerManager.getPlayerState();
+          if (playerState === cast.framework.messages.PlayerState.PLAYING ||
+              playerState === cast.framework.messages.PlayerState.BUFFERING) {
+            return;
+          }
+
+          cafLoadInFlight = true;
+          const silenceUrl = new URL("silence.wav", window.location.href).href;
+          const mediaInfo = new cast.framework.messages.MediaInformation();
+          mediaInfo.contentId = silenceUrl;
+          mediaInfo.contentUrl = silenceUrl;
+          mediaInfo.contentType = "audio/wav";
+          mediaInfo.streamType = cast.framework.messages.StreamType.BUFFERED;
+          mediaInfo.duration = 10;
+
+          const metadata = new cast.framework.messages.GenericMediaMetadata();
           const tempStr = (state.weather && typeof state.weather.temperatureF === "number")
             ? ` • ${Math.round(state.weather.temperatureF)}°`
             : "";
-          if (typeof MediaMetadata !== "undefined") {
-            navigator.mediaSession.metadata = new MediaMetadata({
-              title: `${state.name}${tempStr}`,
-              artist: "SkySweep Live Doppler Radar"
-            });
-          }
-          navigator.mediaSession.playbackState = "playing";
-        } catch (_) {}
-      }
+          metadata.title = `${state.name}${tempStr}`;
+          metadata.subtitle = "SkySweep Live Doppler Radar";
+          mediaInfo.metadata = metadata;
 
-      function ensureKeepAliveRunning() {
-        try {
-          if (!keepAliveAudio) {
-            keepAliveAudio = document.createElement("audio");
-            keepAliveAudio.src = createSilentWavBlobUrl(4, 8000);
-            keepAliveAudio.loop = true;
-            keepAliveAudio.autoplay = true;
-            keepAliveAudio.muted = false;
-            keepAliveAudio.volume = 0.01;
-            keepAliveAudio.setAttribute("playsinline", "");
-            keepAliveAudio.style.display = "none";
-            document.body.appendChild(keepAliveAudio);
+          const queueItem = new cast.framework.messages.QueueItem();
+          queueItem.media = mediaInfo;
+          queueItem.autoplay = true;
+
+          const queueData = new cast.framework.messages.QueueData();
+          queueData.items = [queueItem];
+          queueData.repeatMode = cast.framework.messages.RepeatMode.SINGLE;
+
+          const loadReq = new cast.framework.messages.LoadRequestData();
+          loadReq.media = mediaInfo;
+          loadReq.queueData = queueData;
+          loadReq.autoplay = true;
+          loadReq.currentTime = 0;
+
+          const loadPromise = cafPlayerManager.load(loadReq);
+          if (loadPromise && typeof loadPromise.then === "function") {
+            loadPromise
+              .then(() => { cafLoadInFlight = false; })
+              .catch(() => { cafLoadInFlight = false; });
+          } else {
+            cafLoadInFlight = false;
           }
-          if (keepAliveAudio.paused) {
-            const p = keepAliveAudio.play();
-            if (p && typeof p.catch === "function") p.catch(() => {});
-          }
-        } catch (_) {}
-        updateMediaSessionMetadata();
+        } catch (err) {
+          cafLoadInFlight = false;
+          console.warn("CAF keep-alive loop error:", err);
+        }
       }
 
       async function requestScreenWakeLock() {
@@ -1371,7 +1368,7 @@
       document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "visible") {
           requestScreenWakeLock();
-          ensureKeepAliveRunning();
+          startCafSilentLoop();
         }
       });
 
@@ -1391,21 +1388,42 @@
         if (!window.cast || !cast.framework) return;
         try {
           const context = cast.framework.CastReceiverContext.getInstance();
+          cafPlayerManager = context.getPlayerManager();
+
+          const mediaEl = document.getElementById("cast-keepalive-player");
           const options = new cast.framework.CastReceiverOptions();
           // Critical for ambient weather displays on Nest Hub: disable CAF idle timeout
           options.disableIdleTimeout = true;
           options.maxInactivity = 3600;
+          if (mediaEl) {
+            options.mediaElement = mediaEl;
+          }
           options.customNamespaces = {};
           options.customNamespaces[CAST_NAMESPACE] = cast.framework.system.MessageType.JSON;
 
           context.addCustomMessageListener(CAST_NAMESPACE, (event) => {
             applyRemoteState(event.data);
-            ensureKeepAliveRunning();
+            startCafSilentLoop();
             updateCastApplicationState();
           });
 
+          context.addEventListener(cast.framework.system.EventType.READY, () => {
+            cafReady = true;
+            updateCastApplicationState();
+            startCafSilentLoop();
+          });
+
+          // If the silent track ever finishes naturally instead of repeating, immediately restart it
+          cafPlayerManager.addEventListener(
+            cast.framework.events.EventType.MEDIA_FINISHED,
+            (event) => {
+              if (!event || event.endedReason === cast.framework.events.EndedReason.END_OF_STREAM) {
+                setTimeout(startCafSilentLoop, 250);
+              }
+            }
+          );
+
           context.start(options);
-          updateCastApplicationState();
         } catch (err) {
           console.warn("Cast receiver init skipped:", err);
         }
@@ -1413,7 +1431,6 @@
 
       // Boot
       initCastReceiver();
-      ensureKeepAliveRunning();
       requestScreenWakeLock();
       updateClock();
       renderWeatherHud();
@@ -1421,12 +1438,12 @@
       refreshWeatherAndAlerts();
       requestAnimationFrame(renderFrame);
 
-      // Periodic timers: clock every 15s, keep-alive every 45s, fresh NEXRAD every 5m, weather/alerts every 10m
+      // Periodic timers: clock every 15s, CAF keep-alive check every 30s, fresh NEXRAD every 5m, weather/alerts every 10m
       setInterval(updateClock, 15000);
       setInterval(() => {
-        ensureKeepAliveRunning();
+        startCafSilentLoop();
         updateCastApplicationState();
-      }, 45000);
+      }, 30000);
       setInterval(() => {
         state.radarCacheBucket = Math.floor(Date.now() / (5 * 60 * 1000));
         prefetchAllRadarFrames();
