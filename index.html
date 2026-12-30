@@ -1254,23 +1254,32 @@
 
         if (typeof payload.latitude === "number") {
           state.latitude = payload.latitude;
-          camera.targetLat = payload.latitude;
         }
         if (typeof payload.longitude === "number") {
           state.longitude = payload.longitude;
-          camera.targetLon = payload.longitude;
         }
+        const targetLat = (typeof payload.cameraLatitude === "number" && isFinite(payload.cameraLatitude))
+          ? payload.cameraLatitude
+          : state.latitude;
+        const targetLon = (typeof payload.cameraLongitude === "number" && isFinite(payload.cameraLongitude))
+          ? payload.cameraLongitude
+          : state.longitude;
+        camera.targetLat = targetLat;
+        camera.targetLon = targetLon;
+
         if (typeof payload.name === "string" && payload.name.trim()) {
           state.name = payload.name.trim();
         }
         if (typeof payload.zoom === "number" && isFinite(payload.zoom)) {
-          // Slightly wider framing on landscape Nest Hub compared to portrait phone
-          camera.targetZoom = clamp(payload.zoom - 0.5, 3.2, 14.5);
+          // Keep full-US framing tight at low zoom, slightly wider regional view when zoomed into a city
+          const adjustedZoom = payload.zoom <= 5.5 ? payload.zoom : (payload.zoom - 0.5);
+          camera.targetZoom = clamp(adjustedZoom, 3.8, 14.5);
           state.zoom = camera.targetZoom;
         }
         if (typeof payload.showClouds === "boolean") state.showClouds = payload.showClouds;
         if (typeof payload.showWind === "boolean") state.showWind = payload.showWind;
-        if (typeof payload.isPlaying === "boolean") state.isPlaying = payload.isPlaying;
+        // Ambient smart display always keeps the live radar loop animating continuously
+        state.isPlaying = true;
 
         document.getElementById("city-name").textContent = state.name;
         prefetchAllRadarFrames();
