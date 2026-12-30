@@ -1,0 +1,1323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>SkySweep — Live Doppler Radar Cast Receiver</title>
+  <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
+  <style>
+    :root {
+      --glass-bg: rgba(11, 19, 34, 0.74);
+      --glass-border: rgba(255, 255, 255, 0.16);
+      --accent-cyan: #4be1ff;
+      --live-emerald: #2be37a;
+      --alert-red: #ff4d6d;
+      --alert-amber: #ffb74d;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #090e17;
+      color: #ffffff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    #radar-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* Ambient Widescreen HUD Overlay */
+    .hud {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: clamp(18px, 3vw, 34px);
+    }
+
+    .hud-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 20px;
+    }
+
+    .hud-left-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-width: 58%;
+    }
+
+    .glass-card {
+      background: var(--glass-bg);
+      border: 1px solid var(--glass-border);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-radius: 22px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
+    }
+
+    .weather-card {
+      display: flex;
+      align-items: center;
+      gap: clamp(12px, 1.8vw, 20px);
+      padding: clamp(12px, 1.6vw, 18px) clamp(16px, 2.2vw, 24px);
+    }
+
+    .temp-main {
+      font-size: clamp(44px, 5.6vw, 68px);
+      font-weight: 300;
+      letter-spacing: -2px;
+      line-height: 0.95;
+    }
+
+    .weather-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .city-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .city-name {
+      font-size: clamp(18px, 2.2vw, 26px);
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .weather-icon {
+      width: clamp(20px, 2.4vw, 28px);
+      height: clamp(20px, 2.4vw, 28px);
+      flex-shrink: 0;
+    }
+
+    .condition-line {
+      font-size: clamp(13px, 1.45vw, 17px);
+      color: rgba(255, 255, 255, 0.80);
+      white-space: nowrap;
+    }
+
+    .wind-line {
+      font-size: clamp(11px, 1.2vw, 14px);
+      color: rgba(158, 224, 255, 0.88);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .alert-pill {
+      display: none;
+      align-items: center;
+      gap: 9px;
+      align-self: flex-start;
+      padding: 9px 15px;
+      border-radius: 16px;
+      background: rgba(56, 11, 24, 0.88);
+      border: 1px solid rgba(255, 77, 109, 0.72);
+      font-size: clamp(12px, 1.35vw, 15px);
+      font-weight: 600;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    }
+
+    .alert-pill.moderate {
+      background: rgba(51, 34, 8, 0.88);
+      border-color: rgba(255, 183, 77, 0.72);
+    }
+
+    .alert-pill.visible {
+      display: inline-flex;
+    }
+
+    /* Top-right ambient clock + live radar status */
+    .clock-card {
+      padding: clamp(12px, 1.5vw, 18px) clamp(16px, 2vw, 24px);
+      text-align: right;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 5px;
+    }
+
+    .clock-time {
+      font-size: clamp(30px, 3.8vw, 48px);
+      font-weight: 300;
+      letter-spacing: -0.8px;
+      line-height: 1.0;
+    }
+
+    .clock-date {
+      font-size: clamp(12px, 1.3vw, 15px);
+      color: rgba(255, 255, 255, 0.72);
+      font-weight: 500;
+    }
+
+    .radar-status-pill {
+      margin-top: 3px;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 4px 11px;
+      border-radius: 999px;
+      background: rgba(14, 28, 48, 0.85);
+      border: 1px solid rgba(108, 212, 255, 0.34);
+      font-size: clamp(11px, 1.15vw, 13px);
+      font-weight: 600;
+      letter-spacing: 0.4px;
+    }
+
+    .live-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--live-emerald);
+      box-shadow: 0 0 8px var(--live-emerald);
+    }
+
+    .live-dot.past {
+      background: var(--accent-cyan);
+      box-shadow: 0 0 6px var(--accent-cyan);
+    }
+
+    /* Bottom row: 5-hour strip + Doppler intensity legend */
+    .hud-bottom {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 18px;
+    }
+
+    .hourly-strip {
+      display: flex;
+      align-items: center;
+      gap: clamp(14px, 2.2vw, 28px);
+      padding: clamp(10px, 1.3vw, 14px) clamp(16px, 2.2vw, 26px);
+    }
+
+    .hour-slot {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      min-width: clamp(46px, 5vw, 62px);
+    }
+
+    .hour-time {
+      font-size: clamp(11px, 1.15vw, 13px);
+      color: rgba(255, 255, 255, 0.68);
+      font-weight: 500;
+    }
+
+    .hour-icon {
+      width: clamp(18px, 2vw, 24px);
+      height: clamp(18px, 2vw, 24px);
+    }
+
+    .hour-temp {
+      font-size: clamp(15px, 1.6vw, 19px);
+      font-weight: 600;
+    }
+
+    .hour-precip {
+      font-size: clamp(10px, 1.05vw, 12px);
+      color: var(--accent-cyan);
+      font-weight: 600;
+      min-height: 14px;
+    }
+
+    .legend-card {
+      padding: 10px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: clamp(190px, 22vw, 270px);
+    }
+
+    .legend-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      letter-spacing: 0.9px;
+      color: rgba(255, 255, 255, 0.68);
+      font-weight: 600;
+    }
+
+    .brand-tag {
+      color: rgba(158, 224, 255, 0.9);
+      letter-spacing: 0.6px;
+    }
+
+    .legend-bar {
+      height: 5px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #2cc5e8 0%, #2be37a 24%, #f6d94b 48%, #ff7a30 68%, #ff2f55 84%, #d94bff 100%);
+    }
+
+    .legend-labels {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      letter-spacing: 0.9px;
+      color: rgba(255, 255, 255, 0.56);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="radar-canvas"></canvas>
+
+  <div class="hud">
+    <div class="hud-top">
+      <div class="hud-left-stack">
+        <div class="glass-card weather-card">
+          <div id="temp-main" class="temp-main">--°</div>
+          <div class="weather-meta">
+            <div class="city-row">
+              <span id="weather-icon" class="weather-icon"></span>
+              <span id="city-name" class="city-name">Houston, TX</span>
+            </div>
+            <div id="condition-line" class="condition-line">Loading live weather…</div>
+            <div id="wind-line" class="wind-line"></div>
+          </div>
+        </div>
+        <div id="alert-pill" class="alert-pill">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 2L1 21h22L12 2zm1 14h-2v-2h2v2zm0-4h-2V8h2v4z"/>
+          </svg>
+          <span id="alert-text"></span>
+        </div>
+      </div>
+
+      <div class="glass-card clock-card">
+        <div id="clock-time" class="clock-time">--:--</div>
+        <div id="clock-date" class="clock-date">---</div>
+        <div class="radar-status-pill">
+          <span id="radar-dot" class="live-dot"></span>
+          <span id="radar-frame-label">LIVE RADAR</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="hud-bottom">
+      <div id="hourly-strip" class="glass-card hourly-strip" style="visibility: hidden;"></div>
+      <div class="glass-card legend-card">
+        <div class="legend-top">
+          <span class="brand-tag">SKYSWEEP</span>
+          <span id="layer-status">NEXRAD • 50m LOOP</span>
+        </div>
+        <div class="legend-bar"></div>
+        <div class="legend-labels">
+          <span>LIGHT</span>
+          <span>SEVERE</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      "use strict";
+
+      const CAST_NAMESPACE = "urn:x-cast:com.example.skysweep.weather";
+      const RADAR_SUFFIXES = [
+        "-m50m", "-m45m", "-m40m", "-m35m", "-m30m",
+        "-m25m", "-m20m", "-m15m", "-m10m", "-m05m", ""
+      ];
+      const RADAR_LABELS = [
+        "-50m", "-45m", "-40m", "-35m", "-30m",
+        "-25m", "-20m", "-15m", "-10m", "-5m", "LIVE"
+      ];
+
+      // Parse URL parameters so the receiver can also be previewed directly in Chrome
+      const params = new URLSearchParams(window.location.search);
+      const state = {
+        latitude: parseFloat(params.get("lat")) || 29.7604,
+        longitude: parseFloat(params.get("lon")) || -95.3698,
+        name: params.get("name") || "Houston, TX",
+        zoom: clamp(parseFloat(params.get("zoom")) || 9.8, 3.2, 14.5),
+        showClouds: params.get("clouds") !== "false",
+        showWind: params.get("wind") !== "false",
+        isPlaying: params.get("playing") !== "false",
+        weather: null,
+        alerts: [],
+        dayPhase: fallbackDayPhase(),
+        cloudMood: "FAIR",
+        radarCacheBucket: Math.floor(Date.now() / (5 * 60 * 1000))
+      };
+
+      // Smooth animated camera state
+      const camera = {
+        lat: state.latitude,
+        lon: state.longitude,
+        zoom: state.zoom,
+        targetLat: state.latitude,
+        targetLon: state.longitude,
+        targetZoom: state.zoom
+      };
+
+      // Canvas setup
+      const canvas = document.getElementById("radar-canvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+      let viewW = window.innerWidth;
+      let viewH = window.innerHeight;
+
+      function resizeCanvas() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        viewW = window.innerWidth;
+        viewH = window.innerHeight;
+        canvas.width = Math.round(viewW * dpr);
+        canvas.height = Math.round(viewH * dpr);
+      }
+      window.addEventListener("resize", resizeCanvas);
+      resizeCanvas();
+
+      // Mercator projection helpers
+      function lonToNormX(lon) {
+        return (lon + 180.0) / 360.0;
+      }
+
+      function latToNormY(lat) {
+        const clamped = clamp(lat, -85.05112878, 85.05112878);
+        const rad = clamped * Math.PI / 180.0;
+        return (1.0 - Math.log(Math.tan(rad) + 1.0 / Math.cos(rad)) / Math.PI) / 2.0;
+      }
+
+      function worldSizePx(zoom) {
+        return 256.0 * Math.pow(2.0, zoom);
+      }
+
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      // Tile cache with LRU eviction and Clear-Air clutter filtering for NEXRAD tiles
+      const MAX_CACHED_TILES = 420;
+      const tileCache = new Map();
+
+      function touchCache(key, entry) {
+        tileCache.delete(key);
+        tileCache.set(key, entry);
+        if (tileCache.size > MAX_CACHED_TILES) {
+          const oldestKey = tileCache.keys().next().value;
+          tileCache.delete(oldestKey);
+        }
+      }
+
+      function buildTileUrl(layer, z, x, y, frameIdx) {
+        switch (layer) {
+          case "SATELLITE":
+            return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
+          case "ROADS":
+            return `https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/${z}/${y}/${x}`;
+          case "LABELS":
+            return `https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/${z}/${y}/${x}`;
+          case "GOES":
+            return `https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/goes_east_conus_ch13/${z}/${x}/${y}.png?t=${state.radarCacheBucket}`;
+          case "NEXRAD": {
+            const suffix = RADAR_SUFFIXES[frameIdx] || "";
+            return `https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q-900913${suffix}/${z}/${x}/${y}.png?t=${state.radarCacheBucket}`;
+          }
+          default:
+            return "";
+        }
+      }
+
+      // Exact port of SkySweep Android's zero-blur Clear-Air Mode clutter filter
+      function stripClearAirClutter(img) {
+        try {
+          const w = img.naturalWidth || img.width;
+          const h = img.naturalHeight || img.height;
+          if (!w || !h) return img;
+
+          const off = document.createElement("canvas");
+          off.width = w;
+          off.height = h;
+          const octx = off.getContext("2d", { willReadFrequently: true });
+          octx.drawImage(img, 0, 0);
+          const imgData = octx.getImageData(0, 0, w, h);
+          const data = imgData.data;
+
+          let tileHasSevereCore = false;
+          for (let i = 0; i < data.length; i += 4) {
+            if (data[i + 3] < 16) continue;
+            const r = data[i], g = data[i + 1], b = data[i + 2];
+            if (r > g + 35 && b > g + 45 && b >= 140) {
+              tileHasSevereCore = true;
+              break;
+            }
+          }
+
+          let modified = false;
+          for (let i = 0; i < data.length; i += 4) {
+            if (data[i + 3] < 16) continue;
+            const r = data[i], g = data[i + 1], b = data[i + 2];
+            const maxC = Math.max(r, g, b);
+            const minC = Math.min(r, g, b);
+            const chroma = maxC - minC;
+
+            let clutter = false;
+            if (chroma < 68) {
+              const isHailWhite = tileHasSevereCore && r > 230 && g > 230 && b > 230;
+              clutter = !isHailWhite;
+            } else {
+              const isSevereMagenta = r > g + 35 && b > g + 45 && b >= 140;
+              if (b === maxC && !isSevereMagenta) {
+                const isBrightRainCyan = r < 50 && g >= 175 && b >= 200;
+                if (!isBrightRainCyan) clutter = true;
+              }
+            }
+
+            if (clutter) {
+              data[i + 3] = 0;
+              modified = true;
+            }
+          }
+
+          if (!modified) return img;
+          octx.putImageData(imgData, 0, 0);
+          return off;
+        } catch (_) {
+          return img;
+        }
+      }
+
+      function getOrFetchTile(layer, z, x, y, frameIdx = -1) {
+        const bucket = (layer === "NEXRAD" || layer === "GOES") ? state.radarCacheBucket : 0;
+        const key = `${layer}_${frameIdx}_${bucket}_${z}_${x}_${y}`;
+        const existing = tileCache.get(key);
+        if (existing) {
+          if (existing.status === "ready") {
+            touchCache(key, existing);
+            return existing.drawable;
+          }
+          if (existing.status === "loading") return null;
+          if (existing.status === "error" && Date.now() - existing.failedAt < 15000) return null;
+        }
+
+        const entry = { status: "loading", drawable: null, failedAt: 0 };
+        touchCache(key, entry);
+
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        img.onload = () => {
+          entry.drawable = (layer === "NEXRAD") ? stripClearAirClutter(img) : img;
+          entry.status = "ready";
+        };
+        img.onerror = () => {
+          entry.status = "error";
+          entry.failedAt = Date.now();
+        };
+        img.src = buildTileUrl(layer, z, x, y, frameIdx);
+        return null;
+      }
+
+      function visibleTileBounds(centerNormX, centerNormY, zoom, layerZ) {
+        const ws = worldSizePx(zoom);
+        const numTiles = 1 << layerZ;
+        const halfNormW = (viewW / 2.0) / ws;
+        const halfNormH = (viewH / 2.0) / ws;
+        const minX = Math.floor((centerNormX - halfNormW) * numTiles);
+        const maxX = Math.ceil((centerNormX + halfNormW) * numTiles) - 1;
+        const minY = clamp(Math.floor((centerNormY - halfNormH) * numTiles), 0, numTiles - 1);
+        const maxY = clamp(Math.ceil((centerNormY + halfNormH) * numTiles) - 1, 0, numTiles - 1);
+        return { numTiles, minX, maxX, minY, maxY };
+      }
+
+      function drawTileLayer(layer, layerZ, zoom, centerNormX, centerNormY, alpha, filterStr, compositeOp, frameIdx = -1) {
+        if (alpha <= 0.005) return;
+        const ws = worldSizePx(zoom);
+        const bounds = visibleTileBounds(centerNormX, centerNormY, zoom, layerZ);
+        const halfW = viewW / 2.0;
+        const halfH = viewH / 2.0;
+        const tileScreenSize = ws / bounds.numTiles;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        if (compositeOp) ctx.globalCompositeOperation = compositeOp;
+        if (filterStr) ctx.filter = filterStr;
+
+        for (let ty = bounds.minY; ty <= bounds.maxY; ty++) {
+          for (let tx = bounds.minX; tx <= bounds.maxX; tx++) {
+            const wrappedX = ((tx % bounds.numTiles) + bounds.numTiles) % bounds.numTiles;
+            const drawable = getOrFetchTile(layer, layerZ, wrappedX, ty, frameIdx);
+            if (!drawable) continue;
+
+            const left = halfW + (tx / bounds.numTiles - centerNormX) * ws;
+            const top = halfH + (ty / bounds.numTiles - centerNormY) * ws;
+            const dstLeft = Math.floor(left);
+            const dstTop = Math.floor(top);
+            const dstW = Math.max(1, Math.ceil(left + tileScreenSize) - dstLeft);
+            const dstH = Math.max(1, Math.ceil(top + tileScreenSize) - dstTop);
+            ctx.drawImage(drawable, dstLeft, dstTop, dstW, dstH);
+          }
+        }
+        ctx.restore();
+      }
+
+      function prefetchAllRadarFrames() {
+        const radarZ = clamp(Math.floor(camera.targetZoom), 3, 10);
+        const cx = lonToNormX(camera.targetLon);
+        const cy = latToNormY(camera.targetLat);
+        const bounds = visibleTileBounds(cx, cy, camera.targetZoom, radarZ);
+        for (let f = 0; f < RADAR_SUFFIXES.length; f++) {
+          for (let ty = bounds.minY; ty <= bounds.maxY; ty++) {
+            for (let tx = bounds.minX; tx <= bounds.maxX; tx++) {
+              const wx = ((tx % bounds.numTiles) + bounds.numTiles) % bounds.numTiles;
+              getOrFetchTile("NEXRAD", radarZ, wx, ty, f);
+            }
+          }
+        }
+      }
+
+      // Deterministic PRNG for organic wind streamlines & drifting cloud wisps
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return () => {
+          a |= 0; a = (a + 0x6D2B79F5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      const windSeeds = (() => {
+        const rng = mulberry32(4207);
+        const arr = [];
+        for (let i = 0; i < 72; i++) {
+          arr.push({
+            startX: rng(),
+            startY: rng(),
+            phaseOffset: rng(),
+            speedJitter: 0.78 + rng() * 0.44,
+            lengthFactor: 0.72 + rng() * 0.58,
+            curveAmplitude: (rng() - 0.5) * 20,
+            curveFrequency: 1.6 + rng() * 1.4,
+            curvePhase: rng() * Math.PI * 2,
+            strokeFactor: 0.85 + rng() * 0.55
+          });
+        }
+        return arr;
+      })();
+
+      const cloudSeeds = (() => {
+        const rng = mulberry32(8819);
+        const arr = [];
+        for (let i = 0; i < 18; i++) {
+          arr.push({
+            anchorX: rng(),
+            anchorY: rng(),
+            radiusFactor: 0.20 + rng() * 0.22,
+            speedFactor: 0.65 + rng() * 0.60,
+            aspectStretch: 1.25 + rng() * 0.45,
+            lobeOffsetX: (rng() - 0.5) * 0.85,
+            lobeOffsetY: (rng() - 0.5) * 0.55,
+            secondaryScale: 0.62 + rng() * 0.28,
+            opacityScale: 0.72 + rng() * 0.40
+          });
+        }
+        return arr;
+      })();
+
+      function satelliteFilterFor(phase) {
+        switch (phase) {
+          case "DAWN": return "brightness(0.72) contrast(1.06) saturate(0.95) hue-rotate(-6deg)";
+          case "DAY": return "brightness(0.78) contrast(1.05) saturate(1.02)";
+          case "DUSK": return "brightness(0.68) contrast(1.08) saturate(0.94) hue-rotate(-10deg)";
+          default: return "brightness(0.56) contrast(1.12) saturate(0.86) hue-rotate(8deg)";
+        }
+      }
+
+      function goesFilterFor(phase, mood) {
+        const moodBright = mood === "STORM" ? 0.82 : mood === "RAIN" ? 0.88 : 0.98;
+        switch (phase) {
+          case "DAWN": return `grayscale(1) contrast(1.65) brightness(${(0.72 * moodBright).toFixed(2)}) sepia(0.28) hue-rotate(-18deg)`;
+          case "DUSK": return `grayscale(1) contrast(1.65) brightness(${(0.72 * moodBright).toFixed(2)}) sepia(0.25) hue-rotate(285deg)`;
+          case "DAY": return `grayscale(1) contrast(1.65) brightness(${(0.76 * moodBright).toFixed(2)})`;
+          default: return `grayscale(1) contrast(1.65) brightness(${(0.68 * moodBright).toFixed(2)}) sepia(0.22) hue-rotate(175deg)`;
+        }
+      }
+
+      function drawAtmosphericTint(phase, mood) {
+        const glowScale = mood === "STORM" ? 0.35 : mood === "RAIN" ? 0.52 : mood === "OVERCAST" ? 0.72 : 1.0;
+        let cx = viewW * 0.5, cy = viewH * 0.1, c1 = `rgba(48, 107, 255, ${(0.14 * glowScale).toFixed(3)})`, c2 = `rgba(25, 51, 102, ${(0.07 * glowScale).toFixed(3)})`;
+        if (phase === "DAWN") {
+          cx = viewW * 0.82; cy = viewH * 0.06;
+          c1 = `rgba(255, 173, 122, ${(0.22 * glowScale).toFixed(3)})`;
+          c2 = `rgba(200, 134, 255, ${(0.10 * glowScale).toFixed(3)})`;
+        } else if (phase === "DAY") {
+          cx = viewW * 0.50; cy = -viewH * 0.08;
+          c1 = `rgba(103, 198, 255, ${(0.16 * glowScale).toFixed(3)})`;
+          c2 = `rgba(68, 136, 255, ${(0.06 * glowScale).toFixed(3)})`;
+        } else if (phase === "DUSK") {
+          cx = viewW * 0.18; cy = viewH * 0.08;
+          c1 = `rgba(255, 138, 92, ${(0.24 * glowScale).toFixed(3)})`;
+          c2 = `rgba(140, 92, 255, ${(0.13 * glowScale).toFixed(3)})`;
+        }
+
+        const r = Math.max(viewW, viewH) * 0.82;
+        const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+        grad.addColorStop(0, c1);
+        grad.addColorStop(0.5, c2);
+        grad.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, viewW, viewH);
+
+        if (mood === "RAIN") {
+          ctx.fillStyle = "rgba(12, 22, 38, 0.09)";
+          ctx.fillRect(0, 0, viewW, viewH);
+        } else if (mood === "STORM") {
+          ctx.fillStyle = "rgba(8, 16, 30, 0.16)";
+          ctx.fillRect(0, 0, viewW, viewH);
+        }
+      }
+
+      function drawCloudWisps(timeSec, zoomVis) {
+        const w = state.weather;
+        const rawCover = w ? w.cloudCoverPercent : 35;
+        const mood = state.cloudMood;
+        const effectiveCover = mood === "STORM" ? Math.max(rawCover, 75)
+          : mood === "RAIN" ? Math.max(rawCover, 60)
+          : mood === "SNOW" ? Math.max(rawCover, 55)
+          : mood === "OVERCAST" ? Math.max(rawCover, 45)
+          : rawCover;
+
+        const coverNorm = clamp((effectiveCover - 10) / 90, 0, 1);
+        if (coverNorm * zoomVis <= 0.01) return;
+
+        const windDeg = w ? w.windDirectionDegrees : 155;
+        const windMph = clamp(w ? w.windSpeedMph : 8, 2, 35);
+        const travelRad = ((windDeg + 180) % 360) * Math.PI / 180;
+        const dirX = Math.sin(travelRad);
+        const dirY = -Math.cos(travelRad);
+        const driftPxPerSec = 7.5 + windMph * 1.15;
+        const minDim = Math.min(viewW, viewH);
+
+        let rgb = [184, 214, 245];
+        let shadowRgb = null;
+        let boost = 1.0;
+        if (mood === "STORM") { rgb = [103, 120, 146]; shadowRgb = [22, 31, 50]; boost = 1.38; }
+        else if (mood === "RAIN") { rgb = [138, 155, 178]; shadowRgb = [38, 52, 74]; boost = 1.28; }
+        else if (mood === "OVERCAST") { rgb = [190, 204, 222]; shadowRgb = [60, 74, 96]; boost = 1.16; }
+        else if (mood === "SNOW") { rgb = [218, 236, 252]; shadowRgb = [78, 98, 126]; boost = 1.22; }
+        else if (state.dayPhase === "DAWN") { rgb = [246, 223, 218]; }
+        else if (state.dayPhase === "DUSK") { rgb = [234, 215, 232]; }
+        else if (state.dayPhase === "DAY") { rgb = [238, 247, 255]; }
+
+        const activeCount = clamp(Math.floor(6 + (cloudSeeds.length - 6) * coverNorm), 1, cloudSeeds.length);
+        const baseAlpha = (0.06 + 0.125 * coverNorm) * boost * zoomVis;
+
+        for (let i = 0; i < activeCount; i++) {
+          const s = cloudSeeds[i];
+          const r = minDim * s.radiusFactor;
+          const pad = r * 1.45;
+          const spanW = viewW + pad * 2;
+          const spanH = viewH + pad * 2;
+          const cx = (((s.anchorX * spanW + dirX * timeSec * driftPxPerSec * s.speedFactor) % spanW) + spanW) % spanW - pad;
+          const cy = (((s.anchorY * spanH + dirY * timeSec * driftPxPerSec * s.speedFactor) % spanH) + spanH) % spanH - pad;
+          const alpha = clamp(baseAlpha * s.opacityScale, 0, 0.28);
+
+          if (shadowRgb) {
+            const sx = cx + r * 0.12;
+            const sy = cy + r * 0.18;
+            const sr = r * 1.05;
+            const sg = ctx.createRadialGradient(sx, sy, 0, sx, sy, sr);
+            sg.addColorStop(0, `rgba(${shadowRgb[0]},${shadowRgb[1]},${shadowRgb[2]},${(alpha * 0.85).toFixed(3)})`);
+            sg.addColorStop(0.55, `rgba(${shadowRgb[0]},${shadowRgb[1]},${shadowRgb[2]},${(alpha * 0.35).toFixed(3)})`);
+            sg.addColorStop(1, "rgba(0,0,0,0)");
+            ctx.fillStyle = sg;
+            ctx.beginPath();
+            ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          const g1 = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+          g1.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alpha.toFixed(3)})`);
+          g1.addColorStop(0.48, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(alpha * 0.48).toFixed(3)})`);
+          g1.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.fillStyle = g1;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.fill();
+
+          const lx = cx + dirX * r * 0.48 * s.aspectStretch + s.lobeOffsetX * r * 0.35;
+          const ly = cy + dirY * r * 0.48 * s.aspectStretch + s.lobeOffsetY * r * 0.35;
+          const lr = r * s.secondaryScale;
+          const g2 = ctx.createRadialGradient(lx, ly, 0, lx, ly, lr);
+          g2.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(alpha * 0.82).toFixed(3)})`);
+          g2.addColorStop(0.52, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(alpha * 0.36).toFixed(3)})`);
+          g2.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.fillStyle = g2;
+          ctx.beginPath();
+          ctx.arc(lx, ly, lr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      function drawWindStreamlines(timeSec) {
+        const w = state.weather;
+        const windMph = clamp(w ? w.windSpeedMph : 8, 2, 40);
+        const windDeg = w ? w.windDirectionDegrees : 155;
+        const travelRad = ((windDeg + 180) % 360) * Math.PI / 180;
+        const dirX = Math.sin(travelRad);
+        const dirY = -Math.cos(travelRad);
+        const perpX = -dirY;
+        const perpY = dirX;
+
+        const cycleRate = 0.085 + (windMph / 40) * 0.165;
+        const baseTravel = 165 + windMph * 5.6;
+        const baseTrail = 50 + windMph * 2.2;
+        const maxAlpha = clamp(0.24 + (windMph / 40) * 0.22, 0.24, 0.46);
+
+        const streamRgb = state.dayPhase === "NIGHT" ? "158, 232, 255" : "220, 240, 255";
+        const segments = 6;
+        const pad = baseTrail;
+
+        ctx.save();
+        ctx.lineCap = "round";
+
+        for (const seed of windSeeds) {
+          const rawCycle = timeSec * cycleRate * seed.speedJitter + seed.phaseOffset;
+          const cycleIndex = Math.floor(rawCycle);
+          const life = rawCycle - cycleIndex;
+          const lifeAlpha = Math.max(0, Math.sin(life * Math.PI)) * maxAlpha;
+          if (lifeAlpha <= 0.01) continue;
+
+          const originX = ((seed.startX + cycleIndex * 0.371) % 1) * (viewW + pad * 2) - pad;
+          const originY = ((seed.startY + cycleIndex * 0.619) % 1) * (viewH + pad * 2) - pad;
+          const travelPx = baseTravel * seed.speedJitter;
+          const trailPx = baseTrail * seed.lengthFactor;
+          const headDist = (life - 0.5) * travelPx;
+          const strokeW = Math.max(1.1, 1.3 * seed.strokeFactor);
+
+          let prevX = 0, prevY = 0, hasPrev = false;
+          for (let s = 0; s <= segments; s++) {
+            const frac = s / segments;
+            const distAlong = headDist - (1 - frac) * trailPx;
+            const waveArg = (life + frac * 0.35) * seed.curveFrequency * Math.PI + seed.curvePhase;
+            const waveOffset = Math.sin(waveArg) * seed.curveAmplitude;
+            const px = originX + dirX * distAlong + perpX * waveOffset;
+            const py = originY + dirY * distAlong + perpY * waveOffset;
+
+            if (hasPrev) {
+              const segAlpha = lifeAlpha * frac * frac;
+              if (segAlpha > 0.008) {
+                ctx.strokeStyle = `rgba(${streamRgb}, ${segAlpha.toFixed(3)})`;
+                ctx.lineWidth = strokeW * (0.45 + 0.55 * frac);
+                ctx.beginPath();
+                ctx.moveTo(prevX, prevY);
+                ctx.lineTo(px, py);
+                ctx.stroke();
+              }
+            }
+            prevX = px;
+            prevY = py;
+            hasPrev = true;
+          }
+
+          if (hasPrev) {
+            ctx.fillStyle = `rgba(255, 255, 255, ${(lifeAlpha * 0.85).toFixed(3)})`;
+            ctx.beginPath();
+            ctx.arc(prevX, prevY, strokeW * 0.72, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      }
+
+      function drawLocationBeacon(timeSec, centerNormX, centerNormY, zoom) {
+        const ws = worldSizePx(zoom);
+        const locX = lonToNormX(state.latitude === camera.lat ? state.longitude : state.longitude);
+        const locY = latToNormY(state.latitude);
+        let dxNorm = locX - centerNormX;
+        if (dxNorm > 0.5) dxNorm -= 1.0;
+        if (dxNorm < -0.5) dxNorm += 1.0;
+
+        const sx = viewW / 2 + dxNorm * ws;
+        const sy = viewH / 2 + (locY - centerNormY) * ws;
+        if (sx < -160 || sx > viewW + 160 || sy < -160 || sy > viewH + 160) return;
+
+        // 5-mile and 15-mile radar range rings
+        const metersPerPx = (156543.03392 * Math.cos(state.latitude * Math.PI / 180)) / Math.pow(2, zoom);
+        const miles5Px = (5 * 1609.344) / metersPerPx;
+        const miles15Px = (15 * 1609.344) / metersPerPx;
+
+        ctx.save();
+        if (miles5Px >= 18 && miles5Px <= Math.max(viewW, viewH)) {
+          ctx.strokeStyle = "rgba(108, 212, 255, 0.24)";
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.arc(sx, sy, miles5Px, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        if (miles15Px >= 36 && miles15Px <= Math.max(viewW, viewH) * 1.1) {
+          ctx.strokeStyle = "rgba(108, 212, 255, 0.14)";
+          ctx.lineWidth = 1.0;
+          ctx.beginPath();
+          ctx.arc(sx, sy, miles15Px, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        // Breathing cyan pulse
+        const pulseCycle = (timeSec % 2.4) / 2.4;
+        const ease = 1 - Math.pow(1 - pulseCycle, 2.5);
+        const pulseR = 10 * (1 + ease * 1.6);
+        const pulseAlpha = 0.55 * (1 - ease);
+        ctx.fillStyle = `rgba(75, 225, 255, ${pulseAlpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, pulseR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Dark outer rim + cyan ring + crisp white dot
+        ctx.fillStyle = "#081122";
+        ctx.beginPath(); ctx.arc(sx, sy, 8.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "#4be1ff";
+        ctx.beginPath(); ctx.arc(sx, sy, 6.2, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath(); ctx.arc(sx, sy, 2.8, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+
+      // Radar animation loop state
+      let playhead = RADAR_SUFFIXES.length - 1;
+      let dwellRemaining = 0;
+      let ambientTimeSec = 0;
+      let lastTs = 0;
+
+      function renderFrame(ts) {
+        if (!lastTs) lastTs = ts;
+        const dt = clamp((ts - lastTs) / 1000, 0, 0.08);
+        lastTs = ts;
+        ambientTimeSec += dt;
+
+        // Smooth camera glide when city or zoom changes from phone
+        const camLerp = 1 - Math.exp(-dt * 4.5);
+        camera.lat += (camera.targetLat - camera.lat) * camLerp;
+        camera.lon += (camera.targetLon - camera.lon) * camLerp;
+        camera.zoom += (camera.targetZoom - camera.zoom) * camLerp;
+
+        // Advance radar playhead smoothly across the 11-frame 50-min loop
+        const maxHead = RADAR_SUFFIXES.length - 1;
+        if (state.isPlaying) {
+          if (dwellRemaining > 0) {
+            dwellRemaining -= dt;
+            if (dwellRemaining <= 0) playhead = 0;
+          } else {
+            playhead += dt * 1.25;
+            if (playhead >= maxHead) {
+              playhead = maxHead;
+              dwellRemaining = 1.6;
+            }
+          }
+        } else {
+          playhead = maxHead;
+        }
+
+        const lowerIdx = clamp(Math.floor(playhead), 0, maxHead);
+        const upperIdx = Math.min(lowerIdx + 1, maxHead);
+        const blend = clamp(playhead - lowerIdx, 0, 1);
+
+        updateRadarStatusBadge(Math.round(playhead));
+
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.fillStyle = "#090e17";
+        ctx.fillRect(0, 0, viewW, viewH);
+
+        const zoom = camera.zoom;
+        const centerNormX = lonToNormX(camera.lon);
+        const centerNormY = latToNormY(camera.lat);
+        const baseZ = clamp(Math.floor(zoom), 3, 15);
+        const radarZ = clamp(Math.floor(zoom), 3, 10);
+
+        // Layer 1: Twilight-graded Esri Satellite
+        drawTileLayer("SATELLITE", baseZ, zoom, centerNormX, centerNormY, 1.0, satelliteFilterFor(state.dayPhase));
+
+        // Layer 2: Subtle Roads Overlay
+        drawTileLayer("ROADS", baseZ, zoom, centerNormX, centerNormY, 0.56, "brightness(0.86)");
+
+        // Layer 2.5: Atmospheric Sky Tint, Zoom-Aware Clouds & 60fps Wind Streamlines
+        drawAtmosphericTint(state.dayPhase, state.cloudMood);
+
+        if (state.showClouds) {
+          const wispBlend = clamp((zoom - 7.5) / 3.0, 0, 1);
+          const goesBase = state.cloudMood === "STORM" ? 0.58 : state.cloudMood === "RAIN" ? 0.54 : 0.48;
+          const goesAlpha = goesBase * (1 - wispBlend);
+          if (goesAlpha > 0.02) {
+            const goesZ = clamp(Math.floor(zoom), 3, 7);
+            drawTileLayer("GOES", goesZ, zoom, centerNormX, centerNormY, goesAlpha, goesFilterFor(state.dayPhase, state.cloudMood), "screen");
+          }
+          if (wispBlend > 0.02) {
+            drawCloudWisps(ambientTimeSec, wispBlend);
+          }
+        }
+
+        if (state.showWind) {
+          drawWindStreamlines(ambientTimeSec);
+        }
+
+        // Layer 3: Crisp Cross-Faded Clutter-Filtered NEXRAD Radar
+        const radarOpacity = 0.82;
+        const radarFilter = "saturate(1.14) brightness(1.06)";
+        if (lowerIdx === upperIdx || blend <= 0.01) {
+          drawTileLayer("NEXRAD", radarZ, zoom, centerNormX, centerNormY, radarOpacity, radarFilter, null, lowerIdx);
+        } else {
+          drawTileLayer("NEXRAD", radarZ, zoom, centerNormX, centerNormY, radarOpacity * (1 - blend), radarFilter, null, lowerIdx);
+          drawTileLayer("NEXRAD", radarZ, zoom, centerNormX, centerNormY, radarOpacity * blend, radarFilter, null, upperIdx);
+        }
+
+        // Layer 4: Crisp City & Boundary Labels ABOVE Radar
+        drawTileLayer("LABELS", baseZ, zoom, centerNormX, centerNormY, 0.94);
+
+        // Layer 5: Pulsing Location Beacon & Subtle Framing Scrim
+        drawLocationBeacon(ambientTimeSec, centerNormX, centerNormY, zoom);
+
+        const scrim = ctx.createLinearGradient(0, 0, 0, viewH);
+        scrim.addColorStop(0, "rgba(6, 10, 18, 0.58)");
+        scrim.addColorStop(0.20, "rgba(6, 10, 18, 0)");
+        scrim.addColorStop(0.80, "rgba(6, 10, 18, 0)");
+        scrim.addColorStop(1, "rgba(6, 10, 18, 0.66)");
+        ctx.fillStyle = scrim;
+        ctx.fillRect(0, 0, viewW, viewH);
+
+        requestAnimationFrame(renderFrame);
+      }
+
+      // Weather helpers & HUD DOM updates
+      function fallbackDayPhase() {
+        const h = new Date().getHours();
+        if (h >= 6 && h <= 7) return "DAWN";
+        if (h >= 8 && h <= 16) return "DAY";
+        if (h >= 17 && h <= 18) return "DUSK";
+        return "NIGHT";
+      }
+
+      function computeDayPhase(weather) {
+        if (!weather) return fallbackDayPhase();
+        const nowSec = Math.floor(Date.now() / 1000);
+        const win = 45 * 60;
+        if (weather.sunrise && Math.abs(nowSec - weather.sunrise) <= win) return "DAWN";
+        if (weather.sunset && Math.abs(nowSec - weather.sunset) <= win) return "DUSK";
+        if (weather.sunrise && weather.sunset && weather.sunset > weather.sunrise) {
+          return (nowSec >= weather.sunrise && nowSec <= weather.sunset) ? "DAY" : "NIGHT";
+        }
+        return weather.isDay ? "DAY" : "NIGHT";
+      }
+
+      function wmoToLabel(code) {
+        const map = {
+          0: "Clear", 1: "Mostly Clear", 2: "Partly Cloudy", 3: "Overcast",
+          45: "Fog", 48: "Fog", 51: "Drizzle", 53: "Drizzle", 55: "Drizzle",
+          56: "Freezing Drizzle", 57: "Freezing Drizzle",
+          61: "Light Rain", 63: "Rain", 65: "Heavy Rain",
+          66: "Freezing Rain", 67: "Freezing Rain",
+          71: "Light Snow", 73: "Snow", 75: "Heavy Snow", 77: "Snow Grains",
+          80: "Rain Showers", 81: "Rain Showers", 82: "Heavy Showers",
+          85: "Snow Showers", 86: "Snow Showers",
+          95: "Thunderstorm", 96: "Severe Storm", 99: "Severe Storm"
+        };
+        return map[code] || "Clear";
+      }
+
+      function wmoToCloudMood(code) {
+        if (code === 95 || code === 96 || code === 99) return "STORM";
+        if ([71, 73, 75, 77, 85, 86].includes(code)) return "SNOW";
+        if ([61, 63, 65, 66, 67, 80, 81, 82].includes(code)) return "RAIN";
+        if ([3, 45, 48, 51, 53, 55, 56, 57].includes(code)) return "OVERCAST";
+        return "FAIR";
+      }
+
+      function degToCompass(deg) {
+        const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+        const norm = ((deg % 360) + 360) % 360;
+        return dirs[Math.floor((norm + 22.5) / 45) % 8];
+      }
+
+      function weatherIconSvg(code, isDay) {
+        if (code === 95 || code === 96 || code === 99) {
+          return `<svg viewBox="0 0 24 24" fill="#FFD147"><path d="M19.35 10.04A7.49 7.49 0 0012 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 000 14c0 3.31 2.69 6 6 6h4l-1 4 7-7h-3l1.5-3h4.5c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg>`;
+        }
+        if ([71, 73, 75, 77, 85, 86].includes(code)) {
+          return `<svg viewBox="0 0 24 24" fill="#CFE9FF"><path d="M22 11h-4.17l3.24-3.24-1.41-1.42L15 11h-2V9l4.66-4.66-1.42-1.41L13 6.17V2h-2v4.17L7.76 2.93 6.34 4.34 11 9v2H9L4.34 6.34 2.93 7.76 6.17 11H2v2h4.17l-3.24 3.24 1.41 1.42L9 13h2v2l-4.66 4.66 1.42 1.41L11 17.83V22h2v-4.17l3.24 3.24 1.42-1.41L13 15v-2h2l4.66 4.66 1.41-1.42L17.83 13H22v-2z"/></svg>`;
+        }
+        if ([51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82].includes(code)) {
+          return `<svg viewBox="0 0 24 24" fill="#4BE1FF"><path d="M12 2.69l5.66 5.66a8 8 0 11-11.31 0z"/></svg>`;
+        }
+        if (code === 0 || code === 1) {
+          if (isDay) {
+            return `<svg viewBox="0 0 24 24" fill="#FFD147"><circle cx="12" cy="12" r="5"/><path stroke="#FFD147" stroke-width="2" stroke-linecap="round" d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg>`;
+          }
+          return `<svg viewBox="0 0 24 24" fill="#9EDBFF"><path d="M12 3a9 9 0 109 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 01-4.4 2.26 5.403 5.403 0 01-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></svg>`;
+        }
+        return `<svg viewBox="0 0 24 24" fill="#D2E4F6"><path d="M19.35 10.04A7.49 7.49 0 0012 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 000 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg>`;
+      }
+
+      let lastBadgeIdx = -1;
+      function updateRadarStatusBadge(idx) {
+        if (idx === lastBadgeIdx) return;
+        lastBadgeIdx = idx;
+        const label = RADAR_LABELS[idx] || "LIVE";
+        const isLive = idx === RADAR_LABELS.length - 1;
+        document.getElementById("radar-frame-label").textContent = isLive ? "LIVE RADAR" : `RADAR ${label}`;
+        const dot = document.getElementById("radar-dot");
+        dot.className = isLive ? "live-dot" : "live-dot past";
+      }
+
+      function updateClock() {
+        const offsetSec = state.weather ? state.weather.utcOffsetSeconds : null;
+        let displayDate;
+        if (typeof offsetSec === "number") {
+          const utcMs = Date.now();
+          displayDate = new Date(utcMs + offsetSec * 1000);
+          const hours24 = displayDate.getUTCHours();
+          const mins = String(displayDate.getUTCMinutes()).padStart(2, "0");
+          const ampm = hours24 >= 12 ? "PM" : "AM";
+          const h12 = hours24 % 12 || 12;
+          document.getElementById("clock-time").textContent = `${h12}:${mins} ${ampm}`;
+          const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+          const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+          document.getElementById("clock-date").textContent =
+            `${days[displayDate.getUTCDay()]}, ${months[displayDate.getUTCMonth()]} ${displayDate.getUTCDate()}`;
+        } else {
+          displayDate = new Date();
+          document.getElementById("clock-time").textContent = displayDate.toLocaleTimeString("en-US", {
+            hour: "numeric",
+            minute: "2-digit"
+          });
+          document.getElementById("clock-date").textContent = displayDate.toLocaleDateString("en-US", {
+            weekday: "short",
+            month: "short",
+            day: "numeric"
+          });
+        }
+      }
+
+      function renderWeatherHud() {
+        document.getElementById("city-name").textContent = state.name || "United States";
+        const w = state.weather;
+        if (!w) return;
+
+        document.getElementById("temp-main").textContent = `${Math.round(w.temperatureF)}°`;
+        document.getElementById("weather-icon").innerHTML = weatherIconSvg(w.weatherCode, w.isDay);
+        document.getElementById("condition-line").textContent =
+          `${wmoToLabel(w.weatherCode)}  •  H:${Math.round(w.todayHighF)}°  L:${Math.round(w.todayLowF)}°`;
+        document.getElementById("wind-line").textContent =
+          `Wind ${Math.round(w.windSpeedMph)} mph ${degToCompass(w.windDirectionDegrees)}  •  Humidity ${w.humidityPercent}%`;
+
+        // 5-hour forecast strip
+        const strip = document.getElementById("hourly-strip");
+        if (w.hourly && w.hourly.length > 0) {
+          strip.style.visibility = "visible";
+          strip.innerHTML = w.hourly.slice(0, 5).map((h, idx) => {
+            let label = "Now";
+            if (idx > 0) {
+              const d = new Date((h.epochSeconds + w.utcOffsetSeconds) * 1000);
+              const h24 = d.getUTCHours();
+              label = `${h24 % 12 || 12} ${h24 >= 12 ? "PM" : "AM"}`;
+            }
+            const hourIsDay = h.epochSeconds >= w.sunrise && h.epochSeconds <= w.sunset;
+            const precipText = h.precipProb >= 15 ? `${h.precipProb}%` : "";
+            return `
+              <div class="hour-slot">
+                <span class="hour-time">${label}</span>
+                <span class="hour-icon">${weatherIconSvg(h.weatherCode, hourIsDay)}</span>
+                <span class="hour-temp">${Math.round(h.temperatureF)}°</span>
+                <span class="hour-precip">${precipText}</span>
+              </div>
+            `;
+          }).join("");
+        }
+
+        // Active NWS alert pill
+        const alertPill = document.getElementById("alert-pill");
+        const alertText = document.getElementById("alert-text");
+        if (state.alerts && state.alerts.length > 0) {
+          const top = state.alerts[0];
+          const extra = state.alerts.length > 1 ? ` (+${state.alerts.length - 1})` : "";
+          alertText.textContent = `${top.event}${extra}`;
+          alertPill.classList.add("visible");
+          if (top.severity === "Extreme" || top.severity === "Severe") {
+            alertPill.classList.remove("moderate");
+          } else {
+            alertPill.classList.add("moderate");
+          }
+        } else {
+          alertPill.classList.remove("visible");
+        }
+      }
+
+      // Fetch live Open-Meteo weather + NWS severe alerts (zero API keys)
+      let weatherFetchSeq = 0;
+      async function refreshWeatherAndAlerts() {
+        const seq = ++weatherFetchSeq;
+        const lat = state.latitude.toFixed(4);
+        const lon = state.longitude.toFixed(4);
+
+        const meteoUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
+          `&current=temperature_2m,relative_humidity_2m,is_day,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m` +
+          `&hourly=temperature_2m,precipitation_probability,weather_code` +
+          `&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset` +
+          `&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&timeformat=unixtime&forecast_days=2`;
+
+        const nwsUrl = `https://api.weather.gov/alerts/active?point=${lat},${lon}`;
+
+        try {
+          const [meteoRes, nwsRes] = await Promise.allSettled([
+            fetch(meteoUrl),
+            fetch(nwsUrl, { headers: { "Accept": "application/geo+json" } })
+          ]);
+          if (seq !== weatherFetchSeq) return;
+
+          if (meteoRes.status === "fulfilled" && meteoRes.value.ok) {
+            const dto = await meteoRes.value.json();
+            const cur = dto.current || {};
+            const daily = dto.daily || {};
+            const hourlyDto = dto.hourly || {};
+            const nowSec = Math.floor(Date.now() / 1000);
+            const hTimes = hourlyDto.time || [];
+            const hourly = [];
+            for (let i = 0; i < hTimes.length && hourly.length < 6; i++) {
+              if (hTimes[i] >= nowSec - 1800) {
+                hourly.push({
+                  epochSeconds: hTimes[i],
+                  temperatureF: (hourlyDto.temperature_2m || [])[i] ?? cur.temperature_2m ?? 70,
+                  precipProb: (hourlyDto.precipitation_probability || [])[i] ?? 0,
+                  weatherCode: (hourlyDto.weather_code || [])[i] ?? 0
+                });
+              }
+            }
+            state.weather = {
+              temperatureF: cur.temperature_2m ?? 70,
+              humidityPercent: cur.relative_humidity_2m ?? 50,
+              isDay: cur.is_day === 1,
+              weatherCode: cur.weather_code ?? 0,
+              cloudCoverPercent: cur.cloud_cover ?? 0,
+              windSpeedMph: cur.wind_speed_10m ?? 6,
+              windDirectionDegrees: cur.wind_direction_10m ?? 155,
+              todayHighF: (daily.temperature_2m_max || [])[0] ?? cur.temperature_2m ?? 75,
+              todayLowF: (daily.temperature_2m_min || [])[0] ?? cur.temperature_2m ?? 55,
+              sunrise: (daily.sunrise || [])[0] ?? 0,
+              sunset: (daily.sunset || [])[0] ?? 0,
+              utcOffsetSeconds: dto.utc_offset_seconds ?? 0,
+              hourly
+            };
+            state.dayPhase = computeDayPhase(state.weather);
+            state.cloudMood = wmoToCloudMood(state.weather.weatherCode);
+          }
+
+          if (nwsRes.status === "fulfilled" && nwsRes.value.ok) {
+            const nws = await nwsRes.value.json();
+            state.alerts = (nws.features || [])
+              .map(f => f.properties)
+              .filter(p => p && p.event)
+              .map(p => ({ event: p.event, severity: p.severity || "Moderate" }));
+          } else {
+            state.alerts = [];
+          }
+
+          updateClock();
+          renderWeatherHud();
+        } catch (_) {
+          // Keep existing cached HUD on transient network errors
+        }
+      }
+
+      // Apply state updates sent from the SkySweep Android app over Google Cast
+      function applyRemoteState(payload) {
+        if (!payload || typeof payload !== "object") return;
+        const locationChanged =
+          (typeof payload.latitude === "number" && Math.abs(payload.latitude - state.latitude) > 0.001) ||
+          (typeof payload.longitude === "number" && Math.abs(payload.longitude - state.longitude) > 0.001);
+
+        if (typeof payload.latitude === "number") {
+          state.latitude = payload.latitude;
+          camera.targetLat = payload.latitude;
+        }
+        if (typeof payload.longitude === "number") {
+          state.longitude = payload.longitude;
+          camera.targetLon = payload.longitude;
+        }
+        if (typeof payload.name === "string" && payload.name.trim()) {
+          state.name = payload.name.trim();
+        }
+        if (typeof payload.zoom === "number" && isFinite(payload.zoom)) {
+          // Slightly wider framing on landscape Nest Hub compared to portrait phone
+          camera.targetZoom = clamp(payload.zoom - 0.5, 3.2, 14.5);
+          state.zoom = camera.targetZoom;
+        }
+        if (typeof payload.showClouds === "boolean") state.showClouds = payload.showClouds;
+        if (typeof payload.showWind === "boolean") state.showWind = payload.showWind;
+        if (typeof payload.isPlaying === "boolean") state.isPlaying = payload.isPlaying;
+
+        document.getElementById("city-name").textContent = state.name;
+        prefetchAllRadarFrames();
+
+        if (locationChanged) {
+          state.alerts = [];
+          refreshWeatherAndAlerts();
+        }
+      }
+
+      // Initialize Google Cast CAF Web Receiver (safe no-op when opened in regular browser)
+      function initCastReceiver() {
+        if (!window.cast || !cast.framework) return;
+        try {
+          const context = cast.framework.CastReceiverContext.getInstance();
+          const options = new cast.framework.CastReceiverOptions();
+          // Critical for ambient weather displays on Nest Hub: never time out to screensaver
+          options.disableIdleTimeout = true;
+          options.customNamespaces = {};
+          options.customNamespaces[CAST_NAMESPACE] = cast.framework.system.MessageType.JSON;
+
+          context.addCustomMessageListener(CAST_NAMESPACE, (event) => {
+            applyRemoteState(event.data);
+          });
+
+          context.start(options);
+        } catch (err) {
+          console.warn("Cast receiver init skipped:", err);
+        }
+      }
+
+      // Boot
+      initCastReceiver();
+      updateClock();
+      renderWeatherHud();
+      prefetchAllRadarFrames();
+      refreshWeatherAndAlerts();
+      requestAnimationFrame(renderFrame);
+
+      // Periodic timers: clock every 15s, fresh NEXRAD every 5m, fresh forecast/alerts every 10m
+      setInterval(updateClock, 15000);
+      setInterval(() => {
+        state.radarCacheBucket = Math.floor(Date.now() / (5 * 60 * 1000));
+        prefetchAllRadarFrames();
+      }, 5 * 60 * 1000);
+      setInterval(refreshWeatherAndAlerts, 10 * 60 * 1000);
+    })();
+  </script>
+</body>
+</html>
