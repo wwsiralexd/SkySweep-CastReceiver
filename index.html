@@ -1317,21 +1317,13 @@
           }
 
           cafLoadInFlight = true;
-          const videoUrl = new URL("keepalive.mp4", window.location.href).href;
+          const videoUrl = new URL("keepalive.mp4?v=12h", window.location.href).href;
           const mediaInfo = new cast.framework.messages.MediaInformation();
           mediaInfo.contentId = videoUrl;
           mediaInfo.contentUrl = videoUrl;
           mediaInfo.contentType = "video/mp4";
           mediaInfo.streamType = cast.framework.messages.StreamType.BUFFERED;
-          mediaInfo.duration = 60;
-
-          const metadata = new cast.framework.messages.GenericMediaMetadata();
-          const tempStr = (state.weather && typeof state.weather.temperatureF === "number")
-            ? ` • ${Math.round(state.weather.temperatureF)}°`
-            : "";
-          metadata.title = `${state.name}${tempStr}`;
-          metadata.subtitle = "SkySweep Live Doppler Radar";
-          mediaInfo.metadata = metadata;
+          mediaInfo.duration = 43200;
 
           const queueItem = new cast.framework.messages.QueueItem();
           queueItem.media = mediaInfo;
