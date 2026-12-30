@@ -39,12 +39,14 @@
       width: 100%;
       height: 100%;
       display: block;
+      z-index: 1;
     }
 
     /* Ambient Widescreen HUD Overlay */
     .hud {
       position: fixed;
       inset: 0;
+      z-index: 2;
       pointer-events: none;
       display: flex;
       flex-direction: column;
@@ -338,8 +340,10 @@
     </div>
   </div>
 
-  <!-- Hidden media element bound to Cast CAF PlayerManager so Nest Hub stays in PLAYING state -->
-  <audio id="cast-keepalive-player" style="display:none"></audio>
+  <!-- 1px hidden video bound to Cast CAF PlayerManager behind the radar canvas.
+       Using video/mp4 (not audio/*) keeps Nest Hub in PLAYING state without triggering
+       the full-screen smart-display Audio "Now Playing" card takeover. -->
+  <video id="cast-keepalive-player" playsinline muted style="position:fixed;left:0;top:0;width:1px;height:1px;opacity:0.001;pointer-events:none;z-index:0;"></video>
 
   <script>
     (() => {
@@ -1295,9 +1299,9 @@
 
       // Keep-alive for Nest Hub & Chromium kiosks:
       // On Nest Hub, Cast OS returns to Ambient Clock after ~10 min unless CAF's official
-      // PlayerManager is actively in PLAYING state. Binding a hidden <audio> element via
-      // options.mediaElement and looping silence.wav via PlayerManager keeps Cast OS active
-      // with zero UI overlay and zero audible sound.
+      // PlayerManager is actively in PLAYING state, AND audio/* playback triggers Nest Hub's
+      // full-screen "Now Playing" card. Playing a tiny 16x16 60s silent video/mp4 behind the
+      // canvas keeps Cast OS in video PLAYING state while keeping SkySweep 100% visible.
       let cafPlayerManager = null;
       let cafReady = false;
       let cafLoadInFlight = false;
@@ -1313,13 +1317,13 @@
           }
 
           cafLoadInFlight = true;
-          const silenceUrl = new URL("silence.wav", window.location.href).href;
+          const videoUrl = new URL("keepalive.mp4", window.location.href).href;
           const mediaInfo = new cast.framework.messages.MediaInformation();
-          mediaInfo.contentId = silenceUrl;
-          mediaInfo.contentUrl = silenceUrl;
-          mediaInfo.contentType = "audio/wav";
+          mediaInfo.contentId = videoUrl;
+          mediaInfo.contentUrl = videoUrl;
+          mediaInfo.contentType = "video/mp4";
           mediaInfo.streamType = cast.framework.messages.StreamType.BUFFERED;
-          mediaInfo.duration = 10;
+          mediaInfo.duration = 60;
 
           const metadata = new cast.framework.messages.GenericMediaMetadata();
           const tempStr = (state.weather && typeof state.weather.temperatureF === "number")
